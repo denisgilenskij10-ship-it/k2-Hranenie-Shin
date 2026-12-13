@@ -124,7 +124,6 @@ button:disabled{opacity:.55;cursor:wait}
 
 const SUPABASE_URL = "https://idbzuilzkmwmttfvjxyy.supabase.co";
 const SUPABASE_KEY = "sb_publishable_jw6h0nV3HggGUhaz5jhXOQ_48Eph7OL";
-const TABLE = "/rest/v1/k2_records";
 const MAX_CONTRACT = 250;
 const LEGACY_SEASON = "Архив старых договоров";
 const DEFAULT_SEASON = "Зима 2026";
@@ -164,7 +163,7 @@ async function api(path="", options={}) {
   };
 
   try {
-    const response = await fetch(SUPABASE_URL + TABLE + path, {
+    const response = await fetch(SUPABASE_URL + "/rest/v1/k2_records" + path, {
       method: options.method || "GET",
       headers,
       body: options.body,
@@ -260,6 +259,7 @@ async function saveRecord() {
     alert("Номер договора должен быть от 1 до 250");
     return;
   }
+
   const duplicate = records.find(item => Number(item.contract) === contract && getSeason(item) === season && String(item.id) !== String(editingId));
   if (duplicate) {
     alert("Договор № " + contract + " уже существует");
