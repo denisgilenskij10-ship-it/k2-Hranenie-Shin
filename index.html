@@ -57,7 +57,9 @@ button:disabled{opacity:.55;cursor:wait}
 <h1>K2 — Хранение шин</h1>
 <p>Учёт клиентов и хранения колёс</p>
 </header>
+
 <div class="container">
+
 <div class="stats">
 <div class="stat"><b id="total">0</b><span>Всего</span></div>
 <div class="stat"><b id="stored">0</b><span>На хранении</span></div>
@@ -93,6 +95,7 @@ button:disabled{opacity:.55;cursor:wait}
 </div>
 
 <div class="form" id="form">
+
 <h2 id="formTitle">Новое хранение</h2>
 
 <button type="button" class="tool-btn" style="width:100%;margin-bottom:10px" onclick="document.getElementById('contractPhoto').click()">📷 Сфотографировать договор и распознать</button>
@@ -102,9 +105,11 @@ button:disabled{opacity:.55;cursor:wait}
 <div id="ocrStatus" class="small-note" role="status" aria-live="polite"></div>
 
 <label class="season-label" for="ocrText">Распознанный текст — можно проверить и скопировать данные вручную</label>
+
 <textarea id="ocrText" rows="5" style="display:none;width:100%;padding:12px;border-radius:10px;background:#222;color:#fff;border:1px solid #555;margin:8px 0 12px"></textarea>
 
 <label class="season-label" for="recordSeason">Сезон договора</label>
+
 <select id="recordSeason">
 <option value="Зима 2026">Зима 2026</option>
 <option value="Лето 2026">Лето 2026</option>
@@ -127,19 +132,24 @@ button:disabled{opacity:.55;cursor:wait}
 
 <button class="save-btn" id="saveButton" onclick="saveRecord()">Сохранить</button>
 <button class="cancel-btn" onclick="cancelForm()">Отмена</button>
+
 </div>
 
 <h2 class="records-title">Хранение</h2>
 <div class="section-note">Выбирай сезон сверху. Номера договоров могут повторяться в разных сезонах.</div>
 <div id="records"><div class="loading">Загрузка...</div></div>
+
 </div>
 
 <script>
 "use strict";
 
+/* НАСТРОЙКИ SUPABASE */
+
 const SUPABASE_URL = "https://idbzuilzkmwmttfvjxyy.supabase.co";
-const SUPABASE_KEY = "sb_publishable_jw6h0nV3H3ggGUhaz5jhXOQ_48Eph7OL";
+const SUPABASE_KEY = "sb_publishable_jw6h0nV3HggGUhaz5jhXOQ_48Eph7OL";
 const TABLE = "/rest/v1/k2_records";
+
 const MAX_CONTRACT = 250;
 const LEGACY_SEASON = "Архив старых договоров";
 const DEFAULT_SEASON = "Зима 2026";
@@ -152,6 +162,8 @@ let records = [];
 let editingId = null;
 let loading = false;
 let saving = false;
+
+/* ПОДКЛЮЧЕНИЕ */
 
 function setConnection(message, state="") {
   const el = document.getElementById("connection");
@@ -197,6 +209,7 @@ async function api(path="", options={}) {
 
     if (!response.ok) {
       let detail = responseText;
+
       try {
         const parsed = JSON.parse(responseText);
         detail = parsed.message || parsed.details || parsed.hint || responseText;
@@ -887,7 +900,7 @@ async function restoreBackup(event) {
   }
 }
 
-/* ПОДКЛЮЧЕНИЕ */
+/* ПОДКЛЮЧЕНИЕ ПРИ ВОЗВРАЩЕНИИ ИНТЕРНЕТА */
 
 window.addEventListener("online", () => loadRecords(true));
 
