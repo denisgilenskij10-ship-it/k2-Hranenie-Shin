@@ -94,7 +94,8 @@ button:disabled{opacity:.55;cursor:wait}
 <button type="button" class="tool-btn" style="width:100%;margin-bottom:10px" onclick="document.getElementById('contractPhoto').click()">📷 Сфотографировать договор и распознать</button>
 <input type="file" id="contractPhoto" accept="image/*" capture="environment" style="display:none" onchange="recognizeContract(event)">
 <div id="ocrStatus" class="small-note" role="status" aria-live="polite"></div>
-<textarea id="ocrText" rows="5" placeholder="Распознанный текст договора. Проверьте его и исправьте поля вручную." style="display:none;width:100%;padding:12px;border-radius:10px;background:#222;color:#fff;border:1px solid #555;margin:8px 0 12px;font-size:15px"></textarea>
+<label class="season-label" for="ocrText">Распознанный текст — можно проверить и скопировать данные вручную</label>
+<textarea id="ocrText" rows="5" style="display:none;width:100%;padding:12px;border-radius:10px;background:#222;color:#fff;border:1px solid #555;margin:8px 0 12px"></textarea>
 <label class="season-label" for="recordSeason">Сезон договора</label>
 <select id="recordSeason">
 <option value="Зима 2026">Зима 2026</option>
@@ -161,7 +162,6 @@ async function api(path="", options={}) {
   const timeout = setTimeout(() => controller.abort(), 15000);
   const headers = {
     "apikey": SUPABASE_KEY,
-    // Ключ sb_publishable передаётся только в заголовке apikey.
     ...(options.body ? {"Content-Type":"application/json"} : {}),
     "Prefer": options.prefer || "return=representation",
     ...(options.headers || {})
@@ -199,46 +199,114 @@ async function api(path="", options={}) {
   }
 }
 
-/* Распознавание фото договора. Автоматического сохранения в базу НЕТ. */
-let tesseractPromise = null;
+let ocrWorkerPromise = null;
+async function getOcrWorker() {
+  if (ocrWorkerPromise) return ocrWorkerPromise;
+  ocrWorkerPromise = new Promise((resolve, reject) => {
+    if (window.Tesseract) return resolve(window.Tesseract);
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error("Не удалось загрузить модуль распознавания."));
+    script.onerror = () => reject(new Error("Нет доступа к модулю распознавания. Проверьте интернет."));
+    document.head.appendChild(script);
+  });
+  return ocrWorkerPromise;
+}
+function openPhotoBitmap(file) {
+  if (window.createImageBitmap) return createImageBitmap(file);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Не удалось открыть фотографию.")); };
+    img.src = url;
+  });
+}
+function makeOcrCrop(image, region, whitelist="") {
+  const w = image.width || image.naturalWidth;
+  const h = image.height || image.naturalHeight;
+  const sx = Math.round(w * region.x), sy = Math.round(h * region.y);
+  const sw = Math.max(1, Math.round(w * region.w)), sh = Math.max(1, Math.round(h * region.h));
+  const canvas = document.createElement("canvas");
+  const scale = 3;
+  canvas.width = sw * scale; canvas.height = sh * scale;
+  const ctx = canvas.getContext("2d", {willReadFrequently:true});
+  ctx.fillStyle = "#fff"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  const pixels = ctx.getImageData(0,0,canvas.width,canvas.height);
+  for (let i=0; i<pixels.data.length; i+=4) {
+    const gray = pixels.data[i]*0.299 + pixels.data[i+1]*0.587 + pixels.data[i+2]*0.114;
+    const contrast = Math.max(0, Math.min(255, (gray-145)*1.65+145));
+    pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=contrast;
+  }
+  ctx.putImageData(pixels,0,0);
+  return canvas;
+}
+async function recognizeCrop(Tesseract, image, region, whitelist="") {
+  const canvas = makeOcrCrop(image, region);
+  const options = { logger: m => {
+    if (m.status === "recognizing text") {
+      const pct = Math.round((m.progress || 0)*100);
+      document.getElementById("ocrStatus").textContent = "Распознаём отдельные поля бланка: " + pct + "%";
+    }
+  }};
+  if (whitelist) options.tessedit_char_whitelist = whitelist;
+  const result = await Tesseract.recognize(canvas, "rus+eng", options);
+  return ((result.data && result.data.text) || "").replace(/[\r\n]+/g," ").replace(/\s{2,}/g," ").trim();
+}
+function cleanOcrCandidate(value) {
+  return String(value || "").replace(/^[\s:№.,;|]+|[\s:;|]+$/g, "").trim();
+}
 async function recognizeContract(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
   const statusEl = document.getElementById("ocrStatus");
   const textEl = document.getElementById("ocrText");
-  statusEl.textContent = "Загружаем распознавание…";
+  statusEl.textContent = "Подготавливаем фото договора…";
   textEl.style.display = "none";
   try {
-    if (!tesseractPromise) {
-      tesseractPromise = new Promise((resolve, reject) => {
-        if (window.Tesseract) return resolve(window.Tesseract);
-        const script = document.createElement("script");
-        script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
-        script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error("Модуль распознавания не загрузился"));
-        script.onerror = () => reject(new Error("Не удалось загрузить модуль распознавания. Проверьте интернет."));
-        document.head.appendChild(script);
-      });
+    const Tesseract = await getOcrWorker();
+    const image = await openPhotoBitmap(file);
+    const w = image.width || image.naturalWidth;
+    const h = image.height || image.naturalHeight;
+    if (!w || !h) throw new Error("Не удалось определить размер фотографии.");
+
+    // Координаты полей соответствуют бланку ООО «АЛГО» на фото целого листа.
+    // OCR запускается только по строкам ввода, мелкий печатный текст условий не читается.
+    const regions = {
+      contract: {x:0.18,y:0.025,w:0.24,h:0.055},
+      fio:      {x:0.22,y:0.095,w:0.73,h:0.055},
+      car:      {x:0.32,y:0.135,w:0.63,h:0.055},
+      phone:    {x:0.28,y:0.17,w:0.68,h:0.055},
+      tires:    {x:0.26,y:0.335,w:0.40,h:0.055}
+    };
+    const statusNames = ["Номер договора", "ФИО клиента", "Автомобиль / госномер", "Контактный телефон", "Размер шин"];
+    const keys = ["contract","fio","car","phone","tires"];
+    const results = {};
+    for (let i=0; i<keys.length; i++) {
+      statusEl.textContent = "Распознаём поле «" + statusNames[i] + "» (" + (i+1) + "/5)…";
+      results[keys[i]] = cleanOcrCandidate(await recognizeCrop(Tesseract, image, regions[keys[i]], keys[i]==="contract" ? "0123456789" : ""));
     }
-    const Tesseract = await tesseractPromise;
-    statusEl.textContent = "Распознаём текст. Это может занять минуту…";
-    const result = await Tesseract.recognize(file, "rus+eng", {
-      logger: m => { if (m.status === "recognizing text") statusEl.textContent = "Распознавание: " + Math.round((m.progress || 0) * 100) + "%"; }
-    });
-    const text = result && result.data ? (result.data.text || "") : "";
-    textEl.value = text;
+    if (image.close) image.close();
+
+    const report = [];
+    for (let i=0; i<keys.length; i++) report.push(statusNames[i] + ": " + (results[keys[i]] || "не распознано — заполните вручную"));
+    textEl.value = report.join("\n");
     textEl.style.display = "block";
-    const contractMatch = text.match(/договор\s*(?:№|N|No)?\s*[:.]?\s*(\d{1,3})/i);
-    if (contractMatch && Number(contractMatch[1]) >= 1 && Number(contractMatch[1]) <= MAX_CONTRACT) {
-      document.getElementById("contract").value = contractMatch[1];
+
+    const contractDigits = (results.contract || "").replace(/\D/g, "");
+    if (contractDigits.length >= 1 && contractDigits.length <= 3 && Number(contractDigits)>=1 && Number(contractDigits)<=MAX_CONTRACT) {
+      document.getElementById("contract").value = String(Number(contractDigits));
     }
-    const phoneMatch = text.match(/(?:\+?7|8)[\s(\-]*\d{3}[\s)\-]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}/);
-    if (phoneMatch) document.getElementById("phone").value = phoneMatch[0].replace(/\s+/g," ").trim();
-    const tireMatch = text.match(/\b\d{3}\s*\/\s*\d{2}\s*R\s*\d{2}\b/i);
+    const phoneDigits = (results.phone || "").replace(/\D/g, "");
+    if (phoneDigits.length === 10 || phoneDigits.length === 11) document.getElementById("phone").value = results.phone;
+    const tireMatch = (results.tires || "").match(/\b\d{3}\s*\/\s*\d{2}\s*R\s*\d{2}\b/i);
     if (tireMatch) document.getElementById("tires").value = tireMatch[0].replace(/\s+/g,"").toUpperCase();
-    statusEl.textContent = "Распознавание завершено. Проверьте весь текст и все поля, особенно рукописные данные. В базу запись попадёт только после нажатия «Сохранить».";
+
+    statusEl.textContent = "Готово: проверены только строки заполнения бланка. Пустые или сомнительные поля не подставлялись. Сверьте результат с фото и заполните пропуски вручную. В базу ничего не сохранено.";
   } catch (error) {
     console.error("OCR error", error);
-    statusEl.textContent = "Не удалось распознать: " + error.message + ". Заполните поля вручную.";
+    statusEl.textContent = "Не удалось распознать поля: " + error.message + ". Заполните их вручную.";
   } finally {
     event.target.value = "";
   }
@@ -280,9 +348,9 @@ function showForm() {
   const activeSeason = document.getElementById("seasonFilter").value;
   document.getElementById("recordSeason").value = activeSeason !== "all" ? activeSeason : DEFAULT_SEASON;
   ["fio","contract","car","phone","tires","place"].forEach(id => document.getElementById(id).value = "");
-  document.getElementById("ocrStatus").textContent = "";
   document.getElementById("ocrText").value = "";
   document.getElementById("ocrText").style.display = "none";
+  document.getElementById("ocrStatus").textContent = "";
   document.getElementById("status").value = "stored";
   document.getElementById("form").style.display = "block";
   window.scrollTo({top:150, behavior:"smooth"});
@@ -502,7 +570,6 @@ async function restoreBackup(event) {
     if (!confirm("В резервной копии записей: " + backup.records.length +
       ".\n\nЗаписи с тем же номером договора и сезоном будут обновлены, новые — добавлены.\n\nПродолжить?")) return;
 
-    // Обновляем локальный список после каждой записи, чтобы не создавать повторные договоры в одной копии.
     for (const item of backup.records) {
       const number = Number(item.contract);
       if (!Number.isInteger(number) || number < 1 || number > MAX_CONTRACT) continue;
