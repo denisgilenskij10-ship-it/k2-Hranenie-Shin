@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -43,6 +44,8 @@ button:disabled{opacity:.55;cursor:wait}
 .loading{text-align:center;padding:25px;color:#c9a227}
 .small-note{color:#777;font-size:12px;margin-top:7px}
 .section-note{font-size:12px;color:#777;margin:-7px 0 14px}
+.season-label{display:block;color:#c9a227;font-size:13px;font-weight:bold;margin:0 0 7px}
+.season-filter{margin-bottom:12px}
 .connection{background:#1c1c1c;border:1px solid #444;border-radius:12px;padding:13px 15px;margin-bottom:16px;color:#bbb;line-height:1.4}
 .connection.ok{border-color:#355c35;color:#9bea9b}
 .connection.bad{border-color:#754040;color:#ff9999}
@@ -64,12 +67,23 @@ button:disabled{opacity:.55;cursor:wait}
 
 <div id="connection" class="connection">Проверяем подключение к базе…</div>
 
+<select id="seasonFilter" class="season-filter" onchange="searchRecords()">
+<option value="all">Все сезоны</option>
+<option value="Зима 2026">Зима 2026</option>
+<option value="Лето 2026">Лето 2026</option>
+<option value="Зима 2027">Зима 2027</option>
+<option value="Лето 2027">Лето 2027</option>
+<option value="Архив старых договоров">Архив старых договоров</option>
+</select>
+
 <input type="text" id="search" placeholder="🔎 ФИО, телефон, машина, договор, место..." oninput="searchRecords()">
+
 <select id="statusFilter" onchange="searchRecords()">
 <option value="all">Все записи</option>
 <option value="stored">Только на хранении</option>
 <option value="returned">Только выданные</option>
 </select>
+
 <button class="add-btn" onclick="showForm()">+ Добавить хранение</button>
 
 <div class="tools">
@@ -81,22 +95,34 @@ button:disabled{opacity:.55;cursor:wait}
 
 <div class="form" id="form">
 <h2 id="formTitle">Новое хранение</h2>
+
+<label class="season-label" for="recordSeason">Сезон договора</label>
+<select id="recordSeason">
+<option value="Зима 2026">Зима 2026</option>
+<option value="Лето 2026">Лето 2026</option>
+<option value="Зима 2027">Зима 2027</option>
+<option value="Лето 2027">Лето 2027</option>
+<option value="Архив старых договоров">Архив старых договоров</option>
+</select>
+
 <input type="text" id="fio" placeholder="Фамилия Имя Отчество">
 <input type="number" id="contract" placeholder="Номер договора (1–250)" min="1" max="250" step="1">
 <input type="text" id="car" placeholder="Номер автомобиля">
 <input type="tel" id="phone" placeholder="Номер телефона">
 <input type="text" id="tires" placeholder="Размер колёс">
 <input type="text" id="place" placeholder="Номер места">
+
 <select id="status">
 <option value="stored">На хранении</option>
 <option value="returned">Выдано</option>
 </select>
+
 <button class="save-btn" id="saveButton" onclick="saveRecord()">Сохранить</button>
 <button class="cancel-btn" onclick="cancelForm()">Отмена</button>
 </div>
 
 <h2 class="records-title">Хранение</h2>
-<div class="section-note">По умолчанию договоры отсортированы по номеру.</div>
+<div class="section-note">Выбирай сезон сверху. Номера договоров могут повторяться в разных сезонах.</div>
 <div id="records"><div class="loading">Загрузка...</div></div>
 </div>
 
@@ -104,9 +130,15 @@ button:disabled{opacity:.55;cursor:wait}
 "use strict";
 
 const SUPABASE_URL = "https://idbzuilzkmwmttfvjxyy.supabase.co";
-const SUPABASE_KEY = "sb_publishable_jw6h0nV3H3GUhaz5jhXOQ_48Eph7OL";
+const SUPABASE_KEY = "sb_publishable_jw6h0nV3H3ggGUhaz5jhXOQ_48Eph7OL";
 const TABLE = "/rest/v1/k2_records";
 const MAX_CONTRACT = 250;
+const LEGACY_SEASON = "Архив старых договоров";
+const DEFAULT_SEASON = "Зима 2026";
+
+function getSeason(item) {
+  return item.season || LEGACY_SEASON;
+}
 
 let records = [];
 let editingId = null;
@@ -117,6 +149,7 @@ function setConnection(message, state="") {
   const el = document.getElementById("connection");
   el.className = "connection" + (state ? " " + state : "");
   el.textContent = message;
+
   if (state === "bad") {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -134,6 +167,7 @@ function delay(ms) {
 async function api(path="", options={}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
+
   const headers = {
     "apikey": SUPABASE_KEY,
     "Authorization": "Bearer " + SUPABASE_KEY,
@@ -150,6 +184,7 @@ async function api(path="", options={}) {
       signal: controller.signal,
       cache: "no-store"
     });
+
     const responseText = await response.text();
 
     if (!response.ok) {
@@ -162,12 +197,22 @@ async function api(path="", options={}) {
     }
 
     if (!responseText) return [];
-    try { return JSON.parse(responseText); }
-    catch (_) { throw new Error("Сервер вернул некорректный ответ."); }
+
+    try {
+      return JSON.parse(responseText);
+    } catch (_) {
+      throw new Error("Сервер вернул некорректный ответ.");
+    }
   } catch (error) {
-    if (error.name === "AbortError") throw new Error("Превышено время ожидания ответа базы (15 секунд).");
-    if (!navigator.onLine) throw new Error("Нет подключения к интернету.");
-    if (error instanceof TypeError) throw new Error("Не удалось связаться с сервером Supabase. Проверьте интернет или состояние проекта.");
+    if (error.name === "AbortError") {
+      throw new Error("Превышено время ожидания ответа базы (15 секунд).");
+    }
+    if (!navigator.onLine) {
+      throw new Error("Нет подключения к интернету.");
+    }
+    if (error instanceof TypeError) {
+      throw new Error("Не удалось связаться с сервером Supabase. Проверьте интернет или состояние проекта.");
+    }
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -177,19 +222,29 @@ async function api(path="", options={}) {
 async function loadRecords(manual=false) {
   if (loading) return;
   loading = true;
+
   setConnection(manual ? "Повторно подключаемся к базе…" : "Проверяем подключение к базе…");
-  if (!records.length) document.getElementById("records").innerHTML = '<div class="loading">Загрузка...</div>';
+
+  if (!records.length) {
+    document.getElementById("records").innerHTML = '<div class="loading">Загрузка...</div>';
+  }
 
   let lastError;
+
   for (let attempt=0; attempt<3; attempt++) {
     try {
-      const result = await api("?select=*&order=contract.asc");
-      if (!Array.isArray(result)) throw new Error("Неожиданный формат ответа базы.");
+      const result = await api("?select=*&order=season.asc&order=contract.asc");
+
+      if (!Array.isArray(result)) {
+        throw new Error("Неожиданный формат ответа базы.");
+      }
+
       records = result;
       renderRecords();
       setConnection("База данных подключена. Записей загружено: " + records.length, "ok");
       loading = false;
       return;
+
     } catch (error) {
       lastError = error;
       console.error("K2 load attempt " + (attempt+1), error);
@@ -198,20 +253,35 @@ async function loadRecords(manual=false) {
   }
 
   const message = lastError ? lastError.message : "Неизвестная ошибка";
+
   setConnection("Не удалось загрузить базу: " + message, "bad");
+
   document.getElementById("records").innerHTML =
     '<div class="empty">Не удалось загрузить записи.<br>Данные в базе не удалены. Проверьте подключение и нажмите «Повторить подключение».</div>';
+
   loading = false;
 }
 
 function showForm() {
   editingId = null;
+
   document.getElementById("formTitle").textContent = "Новое хранение";
-  ["fio","contract","car","phone","tires","place"].forEach(id => document.getElementById(id).value = "");
+
+  const selectedSeason = document.getElementById("seasonFilter").value;
+
+  document.getElementById("recordSeason").value =
+    selectedSeason !== "all" ? selectedSeason : DEFAULT_SEASON;
+
+  ["fio","contract","car","phone","tires","place"].forEach(id => {
+    document.getElementById(id).value = "";
+  });
+
   document.getElementById("status").value = "stored";
   document.getElementById("form").style.display = "block";
+
   window.scrollTo({top:150, behavior:"smooth"});
 }
+
 function cancelForm() {
   editingId = null;
   document.getElementById("form").style.display = "none";
@@ -219,6 +289,7 @@ function cancelForm() {
 
 async function saveRecord() {
   if (saving) return;
+
   const fio = document.getElementById("fio").value.trim();
   const contractText = document.getElementById("contract").value.trim();
   const contract = Number(contractText);
@@ -227,45 +298,88 @@ async function saveRecord() {
   const tires = document.getElementById("tires").value.trim();
   const place = document.getElementById("place").value.trim();
   const status = document.getElementById("status").value;
+  const season = document.getElementById("recordSeason").value;
 
   if (!fio || !contractText || !car || !phone || !tires || !place) {
     alert("Заполните все поля");
     return;
   }
+
   if (!Number.isInteger(contract) || contract < 1 || contract > MAX_CONTRACT) {
     alert("Номер договора должен быть от 1 до 250");
     return;
   }
-  const duplicate = records.find(item => Number(item.contract) === contract && String(item.id) !== String(editingId));
+
+  const duplicate = records.find(item =>
+    Number(item.contract) === contract &&
+    getSeason(item) === season &&
+    String(item.id) !== String(editingId)
+  );
+
   if (duplicate) {
-    alert("Договор № " + contract + " уже существует");
+    alert("Договор № " + contract + " уже существует в сезоне " + season);
     return;
   }
-  const occupiedPlace = records.find(item =>
-    String(item.place || "").trim().toLowerCase() === place.toLowerCase() &&
-    item.status === "stored" && String(item.id) !== String(editingId)
-  );
-  if (occupiedPlace && !confirm("Внимание! Место № " + place + " уже занято договором № " + occupiedPlace.contract + ". Всё равно сохранить?")) return;
 
-  const data = {fio, contract, car, phone, tires, place, status, updated_at:new Date().toISOString()};
+  const occupiedPlace = records.find(item =>
+    getSeason(item) === season &&
+    String(item.place || "").trim().toLowerCase() === place.toLowerCase() &&
+    item.status === "stored" &&
+    String(item.id) !== String(editingId)
+  );
+
+  if (occupiedPlace && !confirm(
+    "Место № " + place + " уже занято договором № " +
+    occupiedPlace.contract + ". Всё равно сохранить?"
+  )) return;
+
+  const data = {
+    fio,
+    contract,
+    car,
+    phone,
+    tires,
+    place,
+    status,
+    season,
+    updated_at: new Date().toISOString()
+  };
+
   const button = document.getElementById("saveButton");
+
   saving = true;
   button.disabled = true;
   button.textContent = "Сохранение…";
 
   try {
     if (editingId !== null) {
-      await api("?id=eq." + encodeURIComponent(editingId), {method:"PATCH", body:JSON.stringify(data)});
+      await api("?id=eq." + encodeURIComponent(editingId), {
+        method:"PATCH",
+        body:JSON.stringify(data)
+      });
     } else {
       data.created_at = new Date().toISOString();
-      await api("", {method:"POST", body:JSON.stringify(data)});
+
+      await api("", {
+        method:"POST",
+        body:JSON.stringify(data)
+      });
     }
+
     editingId = null;
     document.getElementById("form").style.display = "none";
+
     await loadRecords(true);
+
   } catch (error) {
     console.error(error);
-    alert("Не удалось сохранить запись.\n" + error.message + "\n\nПроверьте подключение. Не нажимайте «Сохранить» повторно, пока не проверите, не появилась ли запись в списке.");
+
+    alert(
+      "Не удалось сохранить запись.\n" +
+      error.message +
+      "\n\nПроверьте подключение. Не нажимайте «Сохранить» повторно, пока не проверите, не появилась ли запись в списке."
+    );
+
   } finally {
     saving = false;
     button.disabled = false;
@@ -276,8 +390,11 @@ async function saveRecord() {
 function editRecord(id) {
   const item = records.find(r => String(r.id) === String(id));
   if (!item) return;
+
   editingId = item.id;
+
   document.getElementById("formTitle").textContent = "Редактирование";
+  document.getElementById("recordSeason").value = getSeason(item);
   document.getElementById("fio").value = item.fio || "";
   document.getElementById("contract").value = item.contract ?? "";
   document.getElementById("car").value = item.car || "";
@@ -285,20 +402,29 @@ function editRecord(id) {
   document.getElementById("tires").value = item.tires || "";
   document.getElementById("place").value = item.place || "";
   document.getElementById("status").value = item.status || "stored";
+
   document.getElementById("form").style.display = "block";
+
   window.scrollTo({top:150, behavior:"smooth"});
 }
 
 async function toggleStatus(id) {
   const item = records.find(r => String(r.id) === String(id));
   if (!item) return;
+
   const status = item.status === "stored" ? "returned" : "stored";
+
   try {
     await api("?id=eq." + encodeURIComponent(id), {
       method:"PATCH",
-      body:JSON.stringify({status, updated_at:new Date().toISOString()})
+      body:JSON.stringify({
+        status,
+        updated_at:new Date().toISOString()
+      })
     });
+
     await loadRecords(true);
+
   } catch (error) {
     console.error(error);
     alert("Ошибка изменения статуса.\n" + error.message);
@@ -308,10 +434,17 @@ async function toggleStatus(id) {
 async function deleteRecord(id) {
   const item = records.find(r => String(r.id) === String(id));
   if (!item) return;
+
   if (!confirm("Удалить договор № " + item.contract + "?")) return;
+
   try {
-    await api("?id=eq." + encodeURIComponent(id), {method:"DELETE", prefer:"return=minimal"});
+    await api("?id=eq." + encodeURIComponent(id), {
+      method:"DELETE",
+      prefer:"return=minimal"
+    });
+
     await loadRecords(true);
+
   } catch (error) {
     console.error(error);
     alert("Ошибка удаления.\n" + error.message);
@@ -321,136 +454,295 @@ async function deleteRecord(id) {
 function searchRecords() {
   const query = document.getElementById("search").value.toLowerCase().trim();
   const filter = document.getElementById("statusFilter").value;
+  const seasonFilter = document.getElementById("seasonFilter").value;
+
   const filtered = records.filter(item => {
-    const text = [item.fio||"", item.contract??"", item.car||"", item.phone||"", item.tires||"", item.place||""].join(" ").toLowerCase();
-    return text.includes(query) && (filter === "all" || item.status === filter);
+    const text = [
+      item.fio || "",
+      item.contract ?? "",
+      item.car || "",
+      item.phone || "",
+      item.tires || "",
+      item.place || ""
+    ].join(" ").toLowerCase();
+
+    return text.includes(query) &&
+      (filter === "all" || item.status === filter) &&
+      (seasonFilter === "all" || getSeason(item) === seasonFilter);
   });
+
   renderRecords(filtered);
 }
 
 function formatDate(date) {
   if (!date) return "";
-  try { return new Date(date).toLocaleString("ru-RU"); }
-  catch (_) { return date; }
+
+  try {
+    return new Date(date).toLocaleString("ru-RU");
+  } catch (_) {
+    return date;
+  }
 }
+
 function escapeHtml(value) {
-  return String(value ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;")
-    .replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");
+  return String(value ?? "")
+    .replaceAll("&","&amp;")
+    .replaceAll("<","&lt;")
+    .replaceAll(">","&gt;")
+    .replaceAll('"',"&quot;")
+    .replaceAll("'","&#039;");
 }
 
 function renderRecords(list=records) {
   const container = document.getElementById("records");
-  const storedRecords = records.filter(item => item.status === "stored");
-  document.getElementById("total").textContent = records.length;
+  const seasonFilter = document.getElementById("seasonFilter").value;
+
+  const scopeRecords = seasonFilter === "all"
+    ? records
+    : records.filter(item => getSeason(item) === seasonFilter);
+
+  const storedRecords = scopeRecords.filter(item => item.status === "stored");
+
+  document.getElementById("total").textContent = scopeRecords.length;
   document.getElementById("stored").textContent = storedRecords.length;
-  document.getElementById("places").textContent = new Set(storedRecords.map(item => String(item.place||"").trim().toLowerCase())).size;
+
+  document.getElementById("places").textContent =
+    new Set(storedRecords.map(item =>
+      String(item.place || "").trim().toLowerCase()
+    )).size;
 
   if (!list.length) {
     container.innerHTML = '<div class="empty">Записей не найдено</div>';
     return;
   }
+
   container.innerHTML = "";
-  [...list].sort((a,b) => Number(a.contract)-Number(b.contract)).forEach(item => {
-    const isStored = item.status === "stored";
-    const card = document.createElement("div");
-    card.className = "card";
-    card.innerHTML = `
-      <div class="status ${isStored ? "stored" : "returned"}">${isStored ? "На хранении" : "Выдано"}</div>
-      <h3>Договор № ${escapeHtml(item.contract)}</h3>
-      <p class="fio">👤 ${escapeHtml(item.fio || "ФИО не указано")}</p>
-      <p>🚗 Машина: ${escapeHtml(item.car)}</p>
-      <p>📞 Телефон: ${escapeHtml(item.phone)}</p>
-      <p>🛞 Размер: ${escapeHtml(item.tires)}</p>
-      <p>📍 Место: ${escapeHtml(item.place)}</p>
-      ${item.created_at ? `<div class="small-note">Создано: ${escapeHtml(formatDate(item.created_at))}</div>` : ""}
-      <div class="actions">
-        <button class="edit" data-action="edit">✏️ Изменить</button>
-        <button class="status-btn" data-action="status">${isStored ? "📦 Выдать" : "↩️ Вернуть"}</button>
-        <button class="delete" data-action="delete">🗑️ Удалить</button>
-      </div>`;
-    card.querySelectorAll("button").forEach(button => {
-      button.addEventListener("click", () => {
-        if (button.dataset.action === "edit") editRecord(item.id);
-        if (button.dataset.action === "status") toggleStatus(item.id);
-        if (button.dataset.action === "delete") deleteRecord(item.id);
+
+  [...list]
+    .sort((a,b) =>
+      getSeason(a).localeCompare(getSeason(b), "ru") ||
+      Number(a.contract)-Number(b.contract)
+    )
+    .forEach(item => {
+      const isStored = item.status === "stored";
+      const card = document.createElement("div");
+
+      card.className = "card";
+
+      card.innerHTML = `
+        <div class="status ${isStored ? "stored" : "returned"}">
+          ${isStored ? "На хранении" : "Выдано"}
+        </div>
+
+        <h3>Договор № ${escapeHtml(item.contract)}</h3>
+        <p>🗓️ Сезон: ${escapeHtml(getSeason(item))}</p>
+        <p class="fio">👤 ${escapeHtml(item.fio || "ФИО не указано")}</p>
+        <p>🚗 Машина: ${escapeHtml(item.car)}</p>
+        <p>📞 Телефон: ${escapeHtml(item.phone)}</p>
+        <p>🛞 Размер: ${escapeHtml(item.tires)}</p>
+        <p>📍 Место: ${escapeHtml(item.place)}</p>
+
+        ${item.created_at
+          ? `<div class="small-note">Создано: ${escapeHtml(formatDate(item.created_at))}</div>`
+          : ""}
+
+        <div class="actions">
+          <button class="edit" data-action="edit">✏️ Изменить</button>
+          <button class="status-btn" data-action="status">
+            ${isStored ? "📦 Выдать" : "↩️ Вернуть"}
+          </button>
+          <button class="delete" data-action="delete">🗑️ Удалить</button>
+        </div>
+      `;
+
+      card.querySelectorAll("button").forEach(button => {
+        button.addEventListener("click", () => {
+          if (button.dataset.action === "edit") editRecord(item.id);
+          if (button.dataset.action === "status") toggleStatus(item.id);
+          if (button.dataset.action === "delete") deleteRecord(item.id);
+        });
       });
+
+      container.appendChild(card);
     });
-    container.appendChild(card);
-  });
 }
 
 function exportExcel() {
-  if (!records.length) { alert("В базе пока нет записей"); return; }
-  if (typeof XLSX === "undefined") { alert("Модуль Excel ещё не загрузился. Подожди несколько секунд и попробуй снова."); return; }
-  const data = [...records].sort((a,b)=>Number(a.contract)-Number(b.contract)).map(item => ({
-    "Договор":Number(item.contract), "ФИО":item.fio||"", "Автомобиль":item.car||"",
-    "Телефон":item.phone||"", "Размер колёс":item.tires||"", "Место":item.place||"",
-    "Статус":item.status==="stored"?"На хранении":"Выдано",
-    "Дата создания":formatDate(item.created_at), "Дата изменения":formatDate(item.updated_at)
-  }));
+  if (!records.length) {
+    alert("В базе пока нет записей");
+    return;
+  }
+
+  if (typeof XLSX === "undefined") {
+    alert("Модуль Excel ещё не загрузился. Подожди несколько секунд и попробуй снова.");
+    return;
+  }
+
+  const data = [...records]
+    .sort((a,b) =>
+      getSeason(a).localeCompare(getSeason(b),"ru") ||
+      Number(a.contract)-Number(b.contract)
+    )
+    .map(item => ({
+      "Сезон":getSeason(item),
+      "Договор":Number(item.contract),
+      "ФИО":item.fio || "",
+      "Автомобиль":item.car || "",
+      "Телефон":item.phone || "",
+      "Размер колёс":item.tires || "",
+      "Место":item.place || "",
+      "Статус":item.status === "stored" ? "На хранении" : "Выдано",
+      "Дата создания":formatDate(item.created_at),
+      "Дата изменения":formatDate(item.updated_at)
+    }));
+
   const worksheet = XLSX.utils.json_to_sheet(data);
-  worksheet["!cols"] = [{wch:10},{wch:28},{wch:16},{wch:18},{wch:16},{wch:10},{wch:16},{wch:22},{wch:22}];
+
+  worksheet["!cols"] = [
+    {wch:10},{wch:28},{wch:16},{wch:18},{wch:16},
+    {wch:10},{wch:16},{wch:22},{wch:22}
+  ];
+
   worksheet["!autofilter"] = {ref:worksheet["!ref"]};
+
   const workbook = XLSX.utils.book_new();
+
   XLSX.utils.book_append_sheet(workbook, worksheet, "Хранение K2");
-  XLSX.writeFile(workbook, "K2_Хранение_" + new Date().toISOString().slice(0,10) + ".xlsx");
+
+  XLSX.writeFile(
+    workbook,
+    "K2_Хранение_" + new Date().toISOString().slice(0,10) + ".xlsx"
+  );
 }
 
 function createBackup() {
-  if (!records.length) { alert("В базе пока нет записей"); return; }
-  const backup = {app:"K2 — Хранение шин", version:3, created:new Date().toISOString(), count:records.length, records};
-  const blob = new Blob([JSON.stringify(backup,null,2)], {type:"application/json;charset=utf-8"});
-  downloadBlob(blob, "K2_BACKUP_" + new Date().toISOString().slice(0,19).replaceAll(":","-") + ".json");
+  if (!records.length) {
+    alert("В базе пока нет записей");
+    return;
+  }
+
+  const backup = {
+    app:"K2 — Хранение шин",
+    version:4,
+    created:new Date().toISOString(),
+    count:records.length,
+    records
+  };
+
+  const blob = new Blob(
+    [JSON.stringify(backup,null,2)],
+    {type:"application/json;charset=utf-8"}
+  );
+
+  downloadBlob(
+    blob,
+    "K2_BACKUP_" +
+    new Date().toISOString().slice(0,19).replaceAll(":","-") +
+    ".json"
+  );
 }
+
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-  link.href = url; link.download = filename;
-  document.body.appendChild(link); link.click(); link.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
+
+  link.href = url;
+  link.download = filename;
+
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 
 async function restoreBackup(event) {
   const file = event.target.files[0];
   if (!file) return;
+
   try {
     const backup = JSON.parse(await file.text());
+
     if (!backup.records || !Array.isArray(backup.records)) {
-      alert("Это не резервная копия K2"); return;
+      alert("Это не резервная копия K2");
+      return;
     }
-    if (!confirm("В резервной копии записей: " + backup.records.length +
-      ".\n\nЗаписи с существующими номерами договоров будут обновлены, новые — добавлены.\n\nПродолжить?")) return;
+
+    if (!confirm(
+      "В резервной копии записей: " + backup.records.length +
+      ".\n\nЗаписи с тем же номером договора и сезоном будут обновлены, новые — добавлены.\n\nПродолжить?"
+    )) return;
 
     for (const item of backup.records) {
       const number = Number(item.contract);
-      if (!Number.isInteger(number) || number < 1 || number > MAX_CONTRACT) continue;
-      const data = {
-        fio:item.fio||"", contract:number, car:item.car||"", phone:item.phone||"",
-        tires:item.tires||"", place:item.place||"",
-        status:item.status==="returned" ? "returned" : "stored",
-        updated_at:item.updated_at||new Date().toISOString()
-      };
-      if (item.created_at) data.created_at = item.created_at;
-      const existing = records.find(r => Number(r.contract) === number);
-      if (existing) {
-        await api("?id=eq." + encodeURIComponent(existing.id), {method:"PATCH", body:JSON.stringify(data)});
-      } else {
-        await api("", {method:"POST", body:JSON.stringify(data)});
+
+      if (!Number.isInteger(number) || number < 1 || number > MAX_CONTRACT) {
+        continue;
       }
-      records = await api("?select=*&order=contract.asc");
+
+      const data = {
+        fio:item.fio || "",
+        contract:number,
+        season:getSeason(item),
+        car:item.car || "",
+        phone:item.phone || "",
+        tires:item.tires || "",
+        place:item.place || "",
+        status:item.status === "returned" ? "returned" : "stored",
+        updated_at:item.updated_at || new Date().toISOString()
+      };
+
+      if (item.created_at) {
+        data.created_at = item.created_at;
+      }
+
+      const restoredSeason = getSeason(item);
+
+      const existing = records.find(r =>
+        Number(r.contract) === number &&
+        getSeason(r) === restoredSeason
+      );
+
+      if (existing) {
+        await api("?id=eq." + encodeURIComponent(existing.id), {
+          method:"PATCH",
+          body:JSON.stringify(data)
+        });
+      } else {
+        await api("", {
+          method:"POST",
+          body:JSON.stringify(data)
+        });
+      }
+
+      records = await api("?select=*&order=season.asc&order=contract.asc");
     }
+
     await loadRecords(true);
     alert("Резервная копия восстановлена успешно");
+
   } catch (error) {
     console.error(error);
-    alert("Ошибка восстановления резервной копии.\n" + error.message + "\nЧасть записей могла успеть восстановиться. Проверьте список перед повторным запуском.");
+
+    alert(
+      "Ошибка восстановления резервной копии.\n" +
+      error.message +
+      "\nЧасть записей могла успеть восстановиться. Проверьте список перед повторным запуском."
+    );
+
   } finally {
     event.target.value = "";
   }
 }
 
 window.addEventListener("online", () => loadRecords(true));
-window.addEventListener("offline", () => setConnection("Нет подключения к интернету. Данные в базе не удалены.", "bad"));
+
+window.addEventListener("offline", () => {
+  setConnection(
+    "Нет подключения к интернету. Данные в базе не удалены.",
+    "bad"
+  );
+});
 
 loadRecords();
 </script>
