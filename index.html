@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -129,8 +130,12 @@ button:disabled{opacity:.55;cursor:wait}
 <script>
 "use strict";
 
+/* НАСТРОЙКИ SUPABASE */
 const SUPABASE_URL = "https://idbzuilzkmwmttfvjxyy.supabase.co";
-const SUPABASE_KEY = "sb_publishable_jw6h0nV3HggGUhaz5jhXOQ_48Eph7OL";
+
+/* Старый публичный anon-ключ проекта K2 */
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlkYn p1aWx6a213bXR0ZnZqeHl5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwMjY3ODcsImV4cCI6MjEwMzYwMjc4N30.ObSNX6NLHGCg6WhmQiuLnRKtS4XTCbXxrlLRXAZ7-kI";
+
 const TABLE = "/rest/v1/k2_records";
 const MAX_CONTRACT = 250;
 const LEGACY_SEASON = "Архив старых договоров";
@@ -249,7 +254,11 @@ async function loadRecords(manual=false) {
 
       records = result;
       renderRecords();
-      setConnection("База данных подключена. Записей загружено: " + records.length, "ok");
+
+      setConnection(
+        "База данных подключена. Записей загружено: " + records.length,
+        "ok"
+      );
 
       loading = false;
       return;
@@ -340,11 +349,14 @@ async function saveRecord() {
     String(item.id) !== String(editingId)
   );
 
-  if (occupiedPlace && !confirm(
-    "Внимание! Место № " + place +
-    " уже занято договором № " + occupiedPlace.contract +
-    ". Всё равно сохранить?"
-  )) return;
+  if (
+    occupiedPlace &&
+    !confirm(
+      "Внимание! Место № " + place +
+      " уже занято договором № " + occupiedPlace.contract +
+      ". Всё равно сохранить?"
+    )
+  ) return;
 
   const data = {
     fio,
@@ -417,6 +429,7 @@ function editRecord(id) {
   document.getElementById("status").value = item.status || "stored";
 
   document.getElementById("form").style.display = "block";
+
   window.scrollTo({top:150, behavior:"smooth"});
 }
 
@@ -519,9 +532,11 @@ function renderRecords(list=records) {
   document.getElementById("stored").textContent = storedRecords.length;
 
   document.getElementById("places").textContent =
-    new Set(storedRecords.map(item =>
-      String(item.place || "").trim().toLowerCase()
-    )).size;
+    new Set(
+      storedRecords.map(item =>
+        String(item.place || "").trim().toLowerCase()
+      )
+    ).size;
 
   if (!list.length) {
     container.innerHTML = '<div class="empty">Записей не найдено</div>';
@@ -598,12 +613,12 @@ function exportExcel() {
     .map(item => ({
       "Сезон":getSeason(item),
       "Договор":Number(item.contract),
-      "ФИО":item.fio||"",
-      "Автомобиль":item.car||"",
-      "Телефон":item.phone||"",
-      "Размер колёс":item.tires||"",
-      "Место":item.place||"",
-      "Статус":item.status==="stored"?"На хранении":"Выдано",
+      "ФИО":item.fio || "",
+      "Автомобиль":item.car || "",
+      "Телефон":item.phone || "",
+      "Размер колёс":item.tires || "",
+      "Место":item.place || "",
+      "Статус":item.status === "stored" ? "На хранении" : "Выдано",
       "Дата создания":formatDate(item.created_at),
       "Дата изменения":formatDate(item.updated_at)
     }));
@@ -618,7 +633,12 @@ function exportExcel() {
   worksheet["!autofilter"] = {ref:worksheet["!ref"]};
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, "Хранение K2");
+
+  XLSX.utils.book_append_sheet(
+    workbook,
+    worksheet,
+    "Хранение K2"
+  );
 
   XLSX.writeFile(
     workbook,
@@ -681,27 +701,28 @@ async function restoreBackup(event) {
 
     if (!confirm(
       "В резервной копии записей: " + backup.records.length +
-      ".\n\nЗаписи с тем же номером договора и сезоном будут обновлены, новые — добавлены." +
-      "\n\nПродолжить?"
+      ".\n\nЗаписи с тем же номером договора и сезоном будут обновлены, новые — добавлены.\n\nПродолжить?"
     )) return;
 
     for (const item of backup.records) {
       const number = Number(item.contract);
 
-      if (!Number.isInteger(number) || number < 1 || number > MAX_CONTRACT) {
-        continue;
-      }
+      if (
+        !Number.isInteger(number) ||
+        number < 1 ||
+        number > MAX_CONTRACT
+      ) continue;
 
       const data = {
-        fio:item.fio||"",
+        fio:item.fio || "",
         contract:number,
         season:getSeason(item),
-        car:item.car||"",
-        phone:item.phone||"",
-        tires:item.tires||"",
-        place:item.place||"",
-        status:item.status==="returned" ? "returned" : "stored",
-        updated_at:item.updated_at||new Date().toISOString()
+        car:item.car || "",
+        phone:item.phone || "",
+        tires:item.tires || "",
+        place:item.place || "",
+        status:item.status === "returned" ? "returned" : "stored",
+        updated_at:item.updated_at || new Date().toISOString()
       };
 
       if (item.created_at) {
